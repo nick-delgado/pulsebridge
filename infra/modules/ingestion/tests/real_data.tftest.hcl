@@ -60,6 +60,12 @@ run "default_is_ingest_disabled" {
     condition     = length(google_cloud_run_v2_service.health_sync) == 1 && length(google_cloud_run_v2_job.seed) == 0 && length(google_cloud_run_v2_job_iam_member.seed_runner) == 0
     error_message = "use_synthetic_data = false must create health-sync and no seeder job or its grant."
   }
+  assert {
+    # T49: the backfill job follows the sync trigger's condition (D11: no sync of any kind before
+    # the setup step has written the Patient).
+    condition     = length(google_cloud_run_v2_job.health_sync_backfill) == 0 && output.health_sync_backfill_job_name == null && output.health_sync_backfill_default_days == null
+    error_message = "With ingest_enabled = false there must be no backfill job (and its outputs must be null)."
+  }
 }
 
 run "exact_invokers_and_nothing_public" {
@@ -402,5 +408,124 @@ run "push_endpoint_output" {
   assert {
     condition     = output.health_sync_url == "https://pulsebridge-health-sync-abc123-uc.a.run.app" && output.seed_job_name == null
     error_message = "With real data, health_sync_url is set and seed_job_name is null."
+  }
+}
+
+# ---- T49: the backfill job ---------------------------------------------------------------------
+
+run "backfill_job_shares_the_service_definition" {
+  command = apply
+  variables {
+    ingest_enabled = true
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job.health_sync_backfill) == 1 && output.health_sync_backfill_job_name == "pulsebridge-health-sync-backfill" && google_cloud_run_v2_job.health_sync_backfill[0].name == "pulsebridge-health-sync-backfill"
+    error_message = "With real data and ingest_enabled there must be one backfill job, <name_prefix>-health-sync-backfill, named by the output."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].image == google_cloud_run_v2_service.health_sync[0].template[0].containers[0].image && google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].image == var.health_sync_image
+    error_message = "The backfill job must run the service's image (health_sync_image)."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].service_account == google_cloud_run_v2_service.health_sync[0].template[0].service_account && google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].service_account == "pb-health-sync@example-project.iam.gserviceaccount.com"
+    error_message = "The backfill job must run as the service's own account (health-sync), not a new identity."
+  }
+  assert {
+    condition = (
+      { for e in google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].env : e.name => e.value } ==
+      { for e in google_cloud_run_v2_service.health_sync[0].template[0].containers[0].env : e.name => e.value }
+    )
+    error_message = "The backfill job's environment must equal the service's, variable for variable."
+  }
+  assert {
+    condition = (
+      toset([for v in google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].volumes : "${v.name} ${v.secret[0].secret} ${v.secret[0].items[0].version} ${v.secret[0].items[0].path}"]) ==
+      toset([for v in google_cloud_run_v2_service.health_sync[0].template[0].volumes : "${v.name} ${v.secret[0].secret} ${v.secret[0].items[0].version} ${v.secret[0].items[0].path}"]) &&
+      length(google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].volumes) == 3
+    )
+    error_message = "The backfill job must mount the service's three secret volumes (same secret, version latest, file value)."
+  }
+  assert {
+    condition = (
+      toset([for m in google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].volume_mounts : "${m.name} ${m.mount_path}"]) ==
+      toset([for m in google_cloud_run_v2_service.health_sync[0].template[0].containers[0].volume_mounts : "${m.name} ${m.mount_path}"]) &&
+      length(google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].volume_mounts) == 3
+    )
+    error_message = "The backfill job must mount the secrets at the service's paths, which its environment points to."
+  }
+  assert {
+    condition = alltrue([
+      for e in google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].env : length(e.value_source) == 0
+    ])
+    error_message = "No environment variable of the backfill job may take its value from a secret."
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].resources[0].limits ==
+      google_cloud_run_v2_service.health_sync[0].template[0].containers[0].resources[0].limits &&
+      google_cloud_run_v2_service.health_sync[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "1", memory = "512Mi" })
+    )
+    error_message = "The backfill job must have the service's CPU and memory limits (1 CPU, 512Mi)."
+  }
+}
+
+run "backfill_job_runs_the_backfill_once" {
+  command = apply
+  variables {
+    ingest_enabled = true
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].command == tolist(["health-sync-backfill"])
+    error_message = "The job must replace the image's gunicorn CMD with the health-sync-backfill console script."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].args == tolist(["--days", "8"])
+    error_message = "Without --args an execution must backfill health_sync_backfill_days (default 8: history_days 7 + 1)."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].max_retries == 0
+    error_message = "The backfill must not retry (max_retries = 0): a person reads the report and re-runs."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].task_count == 1 && google_cloud_run_v2_job.health_sync_backfill[0].template[0].parallelism == 1
+    error_message = "One execution is one task: the backfill is a single process."
+  }
+  assert {
+    # --days 366 is about 92 minutes at prod's measured rate (8 days in about 2 minutes); the
+    # limit must be at least twice that.
+    condition     = tonumber(trimsuffix(google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].timeout, "s")) >= 2 * 92 * 60
+    error_message = "The task timeout must cover a --days 366 backfill with a margin (at least 11040 s)."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].deletion_protection == false && google_cloud_run_v2_job.health_sync_backfill[0].deletion_protection == google_cloud_run_v2_service.health_sync[0].deletion_protection
+    error_message = "By default the job must be destroyable, like the service (deletion_protection = false)."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].labels == google_cloud_run_v2_service.health_sync[0].labels
+    error_message = "The job must carry the module's labels, like the service."
+  }
+}
+
+run "backfill_job_follows_deletion_protection_and_days" {
+  command = apply
+  variables {
+    ingest_enabled            = true
+    deletion_protection       = true
+    health_sync_backfill_days = 31
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].deletion_protection == true && google_cloud_run_v2_service.health_sync[0].deletion_protection == true
+    error_message = "deletion_protection = true must protect the backfill job as it does the service."
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].args == tolist(["--days", "31"])
+    error_message = "health_sync_backfill_days must become the default --days."
+  }
+  assert {
+    condition     = output.health_sync_backfill_default_days == 31
+    error_message = "The default-days output must report the job's default --days."
   }
 }

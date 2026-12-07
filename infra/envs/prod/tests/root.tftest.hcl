@@ -43,6 +43,10 @@ run "defaults_are_a_real_data_prod_stack_with_ingest_off" {
     error_message = "ingest_enabled defaults to false in prod too."
   }
   assert {
+    condition     = output.health_sync_backfill_job_name == null
+    error_message = "T49: no backfill job while ingest_enabled is false."
+  }
+  assert {
     # Measured behind Firebase Hosting (infra/envs/README.md, P1). That the value reaches the
     # proxy's TRUSTED_PROXY_HOPS is checked on the planned service by
     # infra/envs/_stack/tests/check_env_roots.py (example plans).
@@ -59,6 +63,20 @@ run "prod_refuses_a_syn_patient_with_real_data" {
   }
 
   expect_failures = [var.patient_id]
+}
+
+# T49: prod's real use (real data, ingest on) has the backfill job, named by the root's output.
+run "prod_with_ingest_on_names_the_backfill_job" {
+  command = plan
+
+  variables {
+    ingest_enabled = true
+  }
+
+  assert {
+    condition     = output.health_sync_backfill_job_name == "pulsebridge-health-sync-backfill"
+    error_message = "prod with real data and ingest_enabled must output the backfill job's name."
+  }
 }
 
 run "prod_can_run_synthetic_data_if_asked" {

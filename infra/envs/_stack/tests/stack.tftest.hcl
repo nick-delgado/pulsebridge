@@ -417,6 +417,10 @@ run "real_ingest_off" {
     error_message = "Real data, ingest off: next_steps must say connect Google Health, then the second apply, and not the seeding."
   }
   assert {
+    condition     = output.health_sync_backfill_job_name == null
+    error_message = "T49: no backfill job before ingest_enabled (D11: no sync before the setup step)."
+  }
+  assert {
     condition     = length(output.alert_policy_names) == 3
     error_message = "Real data with alert_email: one alert policy per metric (failed run, not connected, Scheduler attempt)."
   }
@@ -438,6 +442,15 @@ run "real_ingest_on" {
   assert {
     condition     = !strcontains(output.next_steps, "Second apply")
     error_message = "Once ingest is on, next_steps must not ask for the second apply again."
+  }
+  assert {
+    condition     = output.health_sync_backfill_job_name == "pulsebridge-health-sync-backfill"
+    error_message = "T49: real data with ingest on must have the backfill job, named by the output."
+  }
+  assert {
+    # history_days is unset here: module phr's 7, plus one.
+    condition     = strcontains(output.next_steps, "gcloud run jobs execute pulsebridge-health-sync-backfill --region us-central1 --project example-project") && strcontains(output.next_steps, "--args=--days,8 --wait") && strcontains(output.next_steps, "\"backfill-run\" with outcome \"synced\"")
+    error_message = "T49: next_steps must give the backfill command with this job's name and the default --days (history_days 7 + 1), and how to tell it worked."
   }
 }
 
@@ -491,6 +504,10 @@ run "synthetic_ingest_on" {
   assert {
     condition     = output.push_enabled && output.scheduler_job_names == ["pulsebridge-seed-hourly"]
     error_message = "Synthetic data, ingest on: the hourly seeder Scheduler job exists and the subscription pushes."
+  }
+  assert {
+    condition     = output.health_sync_backfill_job_name == null && !strcontains(output.next_steps, "backfill")
+    error_message = "T49: synthetic data has no health-sync, so no backfill job and no backfill step."
   }
 }
 
@@ -636,6 +653,21 @@ run "demo_settings_reach_module_phr" {
 }
 
 # ---- images: a full plan needs them; the targeted first applies do not ----------------------
+
+# T49: the backfill job's default --days follows the page's window (history_days + 1).
+run "backfill_days_follow_history_days" {
+  command = plan
+
+  variables {
+    ingest_enabled = true
+    history_days   = 14
+  }
+
+  assert {
+    condition     = strcontains(output.next_steps, "--args=--days,15 --wait") && output.health_sync_backfill_job_name == "pulsebridge-health-sync-backfill"
+    error_message = "With history_days = 14 the backfill's default must be --days 15."
+  }
+}
 
 run "full_plan_without_images_is_refused" {
   command = plan

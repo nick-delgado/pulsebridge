@@ -952,11 +952,31 @@ publishing the app to stop the weekly reconnect is not an easy option
 ([Testing status](#testing-status-the-7-day-refresh-token)).
 
 **Days missed while the token was expired** are not fetched by the regular runs, which look back
-three hours. Run health-sync's backfill (`health-sync-backfill --days N`, N up to 366; only the
-last `history_days` are shown) from the same image, settings and secrets as the service. Seen on
-prod on 7 December 2026, after a token expired on about 25 November: the reconnect, the next
-scheduled run (`synced`), and a one-off Cloud Run job running `--days 8` (2,256 windows fetched,
-2,223 written, about 2 minutes), deleted afterwards.
+three hours. Backfill them with the standing Cloud Run job Terraform creates for this
+(`<name_prefix>-health-sync-backfill`, real data with `ingest_enabled = true`). A Cloud Run
+**job**, unlike a service, has no URL and does not wait for requests: you execute it, its
+container runs `health-sync-backfill` to the end, and it stops. It costs nothing between
+executions and nothing starts it but you. It runs health-sync's own image, service account,
+settings and secrets (Terraform defines them once for both, so they cannot drift apart), and it
+reads the refresh token you just stored. From `infra/envs/dev` (or `prod`), after the reconnect:
+
+```bash
+gcloud run jobs execute "$(terraform output -raw health_sync_backfill_job_name)" \
+  --region "$(terraform output -raw region)" --project "$(terraform output -raw project_id)" \
+  --args=--days,N --wait
+```
+
+Pick N to reach back a day past the start of the gap (N from 1 to 366; only the last
+`history_days` are shown on the page, so more is only for the record). Without `--args` it
+backfills the days the page shows plus one. It worked when the execution succeeds and its
+`backfill-run` log line says `outcome` `synced`; re-running is safe. The runbook's
+[Backfill after a late reconnect](../infra/envs/README.md#backfill-after-a-late-reconnect) has
+the log query and what the other outcomes mean.
+
+Seen on prod on 7 December 2026, after a token expired on about 25 November, before this job
+existed: the reconnect, the next scheduled run (`synced`), and a hand-made one-off job with the
+service's settings running `--days 8` (2,256 windows fetched, 2,223 written, about 2 minutes),
+deleted afterwards. That one-off is what the standing job replaces.
 
 ### Patching the VM
 

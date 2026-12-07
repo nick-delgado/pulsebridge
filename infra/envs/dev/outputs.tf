@@ -83,6 +83,11 @@ output "health_sync_service_name" {
   value       = module.stack.health_sync_service_name
 }
 
+output "health_sync_backfill_job_name" {
+  description = "The health-sync backfill Cloud Run job (real data with ingest_enabled, else null). Run it after a late Google Health reconnect: infra/envs/README.md, \"Backfill after a late reconnect\"."
+  value       = module.stack.health_sync_backfill_job_name
+}
+
 output "v2_to_fhir_service_name" {
   description = "The v2-to-fhir Cloud Run service."
   value       = module.stack.v2_to_fhir_service_name

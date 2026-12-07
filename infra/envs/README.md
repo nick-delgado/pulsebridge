@@ -114,7 +114,7 @@ fails if any other file differs or if `env.tf` holds anything else.
 | --- | --- | --- | --- |
 | `environment` | `"dev"` | `"prod"` | The `environment` label on every resource, and the outputs. |
 | `use_synthetic_data` (variable default) | `true` | `false` | dev is the quick start: a stranger can run it without a Pixel Watch or a Google Health OAuth app (the seeder fills the store). prod shows the real data. Either can be overridden in tfvars. |
-| `protect_from_destroy` | `false` | `true` | prod holds real health data and is the public demo: the Healthcare dataset and stores get `deletion_policy = "PREVENT"`, the secrets `deletion_protection`, and the Cloud Run services and job `deletion_protection`, so a stray `terraform destroy` fails; and the edge VM's data disk (the OpenEMR database) gets a daily snapshot kept 7 days. dev is destroyed nightly and keeps no snapshots. |
+| `protect_from_destroy` | `false` | `true` | prod holds real health data and is the public demo: the Healthcare dataset and stores get `deletion_policy = "PREVENT"`, the secrets `deletion_protection`, and the Cloud Run services and jobs `deletion_protection`, so a stray `terraform destroy` fails; and the edge VM's data disk (the OpenEMR database) gets a daily snapshot kept 7 days. dev is destroyed nightly and keeps no snapshots. |
 | `backend.tf` prefix | `dev` | `prod` | One state per environment. Fixed in the committed file (not author-specific), so a `backend.hcl` copied from the other environment cannot point one root at the other's state. |
 
 Deliberately **not** different:
@@ -236,6 +236,7 @@ secret value.
 | `secret_name_prefix`, `secret_ids` | secret names (never values) for the secret scripts (scripts/secrets/) and the connect script |
 | `seed_job_name`, `region` | step 9's first seeding |
 | `health_sync_service_name`, `v2_to_fhir_service_name` | logs and checks |
+| `health_sync_backfill_job_name` | the backfill after a late reconnect (real data with ingest on, else null; [Backfill after a late reconnect](#backfill-after-a-late-reconnect)) |
 | `ingest_enabled`, `push_enabled`, `scheduler_job_names` | where the ingest switch stands |
 | `alert_policy_names` | step 13 |
 | `edge_vm` | name, zone, internal IP, MLLP port, boot image, data disk, hook metadata keys (step 6, patching) |
@@ -552,11 +553,14 @@ keyed. (16 November: outcome `seeded`, 8,365 windows in 84 bundles, `Patient 201
 Set `ingest_enabled = true` in `terraform.tfvars`, then `terraform apply`. One switch does both:
 module ingestion creates the Scheduler job (health-sync every 15 minutes, or the seeder hourly)
 and module healthcare turns the ingest subscription into a push subscription to v2-to-fhir.
+With real data the same switch also creates health-sync's backfill job (T49), which nothing
+starts: it waits for [a late reconnect](#backfill-after-a-late-reconnect).
 HL7v2 notifications that arrived while it was off wait in the subscription (up to 7 days) and
 are pushed now.
 
 Worked when: `terraform output scheduler_job_names` lists one job and `push_enabled` is `true`.
-(16 November: one resource added, the Scheduler job, and one changed, the subscription.)
+(16 November: one resource added, the Scheduler job, and one changed, the subscription. Since
+T49 a real-data stack adds two: the Scheduler job and the backfill job.)
 
 ### 11. Deploy the page (deployer, after every apply)
 
@@ -828,6 +832,68 @@ versions stay enabled; disable them with `gcloud secrets versions disable` when 
 While the OAuth app is in "Testing" status, its refresh token expires after 7 days: the
 `health-sync-not-connected` alert fires and the status strip shows "reconnect needed". Run the
 connect script again (step 9; it reuses the stored client and the Patient write is idempotent).
+If the token had been expired for more than a few hours, backfill the gap (next section).
+
+### Backfill after a late reconnect
+
+**Why.** Each scheduled health-sync run asks Google for the last three hours only
+(`LOOKBACK_MINUTES`), so once a reconnect brings the token back the schedule carries on from
+"now" and never fetches the days the expired token missed. The page then shows a hole. The
+backfill (`health-sync-backfill --days N`, services/health-sync/README.md, "Backfill") fetches
+the last N days in 14-day requests and writes them with the same keys as a run, so windows already
+stored are left alone and nothing is duplicated.
+
+**Where it runs.** A standing Cloud Run **job**, `<name_prefix>-health-sync-backfill`
+(`terraform output health_sync_backfill_job_name`), created by module ingestion with real data
+once `ingest_enabled` is true. It is health-sync's twin: the same image, service account,
+environment and secret mounts (read at version `latest`, so it uses the token the reconnect just
+stored), from one definition in the module, so it cannot drift from the service. Its command is
+`health-sync-backfill`, its default arguments `--days <history_days + 1>` (8 with the default
+7-day page), no retries, and a 4-hour task limit (366 days is about an hour and a half at prod's
+measured rate). Nothing starts it automatically, and it costs nothing until it runs.
+
+**How.** After the reconnect, as the deployer or the owner (roles/run.admin includes
+`run.jobs.runWithOverrides`, which `--args` needs):
+
+```bash
+gcloud run jobs execute "$(terraform output -raw health_sync_backfill_job_name)" \
+  --region "$(terraform output -raw region)" --project "$(terraform output -raw project_id)" \
+  --args=--days,N --wait
+```
+
+Choose N to reach back past the start of the gap (the alert's first "not connected" email, or
+the last reading on the page), plus a day; without `--args` the job backfills the days the page
+shows plus one. `--days` is 1 to 366. `--wait` returns when the execution ends; it is safe to
+run again, and safe while a scheduled sync is running (every write is keyed).
+
+**Worked when** the execution succeeds and its log has one `backfill-run` line with
+`outcome` `synced`:
+
+```bash
+gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"$(terraform output -raw health_sync_backfill_job_name)\" AND jsonPayload.event=\"backfill-run\"" \
+  --project "$(terraform output -raw project_id)" --limit 1 --format='value(jsonPayload.outcome,jsonPayload.windows_fetched,jsonPayload.windows_written)'
+```
+
+`windows_written` is the windows that were new or changed; re-running the same days writes about
+none. The other exit codes (services/health-sync/README.md, "Backfill"):
+
+- **3**, `outcome` `reconnect-needed` or `not-configured`: the token is still not usable;
+  reconnect first, then run it again.
+- **1**, any other failure: read the line's `ranges_completed`, then run it again (ranges already
+  written are rewritten harmlessly).
+- **2**, bad `--days` (not a whole number from 1 to 366) or a bad configuration: the program stops
+  before it fetches anything and writes **no** `backfill-run` line. Read the execution's own
+  output instead: `gcloud run jobs executions list --job "$(terraform output -raw health_sync_backfill_job_name)" --region "$(terraform output -raw region)"`
+  shows the failed execution, and its stderr is in Cloud Logging under `resource.type="cloud_run_job"` for this
+  job (the usage message or `health-sync-backfill: <reason>`).
+
+**No alert watches the backfill, on purpose.** The health-sync alerts count the service's log
+lines, not the job's. A person starts every execution with `--wait` and sees its exit code
+there, so an email would only repeat what they are already looking at.
+
+7 December 2026, prod, before this job existed: a hand-made one-off job with the service's
+settings ran `--days 8` after a reconnect (2,256 windows fetched, 2,223 written, about 2 minutes)
+and was deleted. T49 made it this standing job.
 
 ### `terraform destroy`, and what it leaves behind
 
@@ -864,7 +930,7 @@ here either).
 | e2-micro VM, 20 + 10 GB `pd-standard` | **$0 inside the free tier** (one e2-micro per billing account, us-west1/us-central1/us-east1, 30 GB-months of standard disk). A second e2-micro on the same billing account (dev + prod) is billed: about $6 a month, not confirmed | the same |
 | Artifact Registry | $0.10 per GB-month beyond 0.5 GB free: the cached OpenEMR image likely passes 0.5 GB, so cents to a few tens of cents a month | the same |
 | Healthcare API | storage of a few MB: cents | per request: small |
-| Cloud Run (4 services with real data; 3 services and the seeder job with synthetic data) | $0 (scale to zero) | inside the free tier for a demo (not checked) |
+| Cloud Run (4 services and the backfill job with real data; 3 services and the seeder job with synthetic data) | $0 (scale to zero; a job is billed only while an execution runs) | inside the free tier for a demo (not checked) |
 | Cloud Scheduler | $0: 3 jobs free per billing account (one per deployment) | the same |
 | Pub/Sub, Secret Manager, log-based metrics, IAM, VPC, firewall | about $0 | about $0 |
 | Alert policies | $0 until 1 September 2027; then $0.35 per metric reference a month: about $1.05 (real data, 3 policies) or $0.70 (synthetic, 2) | the same |
@@ -1409,6 +1475,7 @@ cuff-sim, **V2F** v2-to-fhir, **FP** fhir-proxy, **web** web/README.md, **T25** 
 | I23 | health-sync: decimals round-trip exactly through the FHIR store; Google's 401/403/429 error bodies; whether a refresh ever returns a new refresh token; whether the token response always carries `scope` | HS | |
 | I24 | v2-to-fhir: the real push body shape, and the status codes `executeBundle` returns for a refused transaction | V2F | 2026-11-16 dev: partly. v2-to-fhir accepted the real push body; the refused-transaction status codes not seen |
 | I25 | cuff-sim: the derived MLLP message name matches the stored message (list the store); `hl7V2Ingest` alone allows `messages:ingest` with labels | CS | |
+| I26 | The backfill job (T49): `gcloud run jobs execute <name> --args=--days,N --wait` as the deployer or owner runs it with the overridden days; the `backfill-run` line says `outcome` `synced`; a re-run of the same days writes about nothing | IN, HS | |
 
 ### The front door (steps 11 and 12)
 

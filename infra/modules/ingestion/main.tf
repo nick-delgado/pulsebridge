@@ -4,6 +4,8 @@
 #   Cloud Scheduler, every 15 min  --OIDC as scheduler-invoker--> health-sync /sync   (real data)
 #   fhir-proxy (module phr)        --OIDC as fhir-proxy--> health-sync /status        (real data)
 #   Cloud Scheduler, hourly        --OAuth as scheduler-invoker--> seeder job :run   (synthetic)
+#   a person, after a late reconnect --gcloud run jobs execute--> health-sync backfill job
+#                                     (real data, ingest_enabled; backfill.tf, T49)
 #
 # Design rules (README.md explains each):
 #   - Nothing is always on: every service scales to zero (min_instance_count = 0), the job runs

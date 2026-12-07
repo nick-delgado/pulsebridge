@@ -16,6 +16,10 @@
 #   8. a `module` block is declared (resources could hide in a child module);
 #   9. the push endpoint output lost its depends_on on the invoker binding, or a Scheduler job
 #      lost its depends_on on the grant it needs (ordering: terraform test cannot see depends_on).
+#  10. health-sync's image, account or secret IDs are read anywhere but local.health_sync_runtime,
+#      or the service or the backfill job stops reading that local (T49: one definition, no drift);
+#  11. anything but outputs.tf references the backfill job (T49: nothing starts it automatically,
+#      no Scheduler job, no trigger, no IAM grant on it).
 #
 # Usage: infra/modules/ingestion/tests/static_checks.sh [module dir]   (needs bash, grep, sed, awk)
 
@@ -132,5 +136,44 @@ sched_dep() { # sched_dep <file> <scheduler resource name> <required dependency>
 }
 sched_dep health_sync.tf health_sync 'google_cloud_run_v2_service_iam_member\.invoker'
 sched_dep seeder.tf seed 'google_cloud_run_v2_job_iam_member\.seed_runner'
+
+# 10. One definition of how health-sync runs (T49). The terraform tests compare the job with the
+# service; this makes the sharing structural, so a later edit cannot give either its own copy.
+# variables.tf is exempt: its validations read the variables themselves.
+runtime_reads="$(printf '%s\n' "$code" | grep -vE '^variables\.tf:' |
+  grep -E 'var\.health_sync_image|var\.secret_ids|service_account_emails\["health-sync"\]' || true)"
+check "health-sync's image, account and secret IDs are read only in local.health_sync_runtime (health_sync.tf locals)" \
+  "$(printf '%s\n' "$runtime_reads" | grep -vE '^health_sync\.tf:[0-9]+:[[:space:]]*(image|service_account)[[:space:]]*=[[:space:]]*(var\.health_sync_image|var\.service_account_emails\["health-sync"\])[[:space:]]*$|^health_sync\.tf:[0-9]+:[[:space:]]*secret[[:space:]]*=[[:space:]]*var\.secret_ids\[key\][[:space:]]*$' | grep -v '^$' || true)"
+resource_block() { # resource_block <file> <type> <name>: the block, comments stripped
+  awk -v r="resource \"$2\" \"$3\"" 'index($0, r) == 1 {f=1} f {print} f && /^}/ {exit}' "$here/$1" | sed -e 's/#.*$//'
+}
+for spec in "health_sync.tf google_cloud_run_v2_service health_sync" "backfill.tf google_cloud_run_v2_job health_sync_backfill"; do
+  read -r file type name <<<"$spec"
+  block="$(resource_block "$file" "$type" "$name")"
+  missing=""
+  for field in 'image[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.image' \
+    'service_account[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.service_account' \
+    'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.env' \
+    'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.secret_volumes' \
+    'limits[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.limits'; do
+    printf '%s\n' "$block" | grep -qE "$field" || missing="$missing $field"
+  done
+  n_vol="$(printf '%s\n' "$block" | grep -cE 'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.secret_volumes' || true)"
+  if [[ -z "$block" ]]; then
+    echo "FAIL: $type.$name not found in $file"
+    fail=1
+  elif [[ -n "$missing" || "$n_vol" -ne 2 ]]; then
+    echo "FAIL: $type.$name must take image, account, env, volumes, mounts and limits from local.health_sync_runtime (missing:$missing; secret_volumes used $n_vol times, need 2)"
+    fail=1
+  else
+    echo "ok:   $type.$name reads image, account, env, volumes, mounts and limits from local.health_sync_runtime"
+  fi
+done
+
+# 11. Nothing starts the backfill job automatically (T49): only an output may reference it.
+check "only outputs.tf references google_cloud_run_v2_job.health_sync_backfill" \
+  "$(printf '%s\n' "$code" | grep -E 'google_cloud_run_v2_job\.health_sync_backfill' | grep -vE '^outputs\.tf:' || true)"
+check "no Scheduler job or trigger names the backfill job" \
+  "$(printf '%s\n' "$code" | grep -E 'health_sync_backfill_name|-backfill' | grep -vE '^backfill\.tf:' || true)"
 
 exit "$fail"
