@@ -1475,7 +1475,7 @@ cuff-sim, **V2F** v2-to-fhir, **FP** fhir-proxy, **web** web/README.md, **T25** 
 | I23 | health-sync: decimals round-trip exactly through the FHIR store; Google's 401/403/429 error bodies; whether a refresh ever returns a new refresh token; whether the token response always carries `scope` | HS | |
 | I24 | v2-to-fhir: the real push body shape, and the status codes `executeBundle` returns for a refused transaction | V2F | 2026-11-16 dev: partly. v2-to-fhir accepted the real push body; the refused-transaction status codes not seen |
 | I25 | cuff-sim: the derived MLLP message name matches the stored message (list the store); `hl7V2Ingest` alone allows `messages:ingest` with labels | CS | |
-| I26 | The backfill job (T49): `gcloud run jobs execute <name> --args=--days,N --wait` as the deployer or owner runs it with the overridden days; the `backfill-run` line says `outcome` `synced`; a re-run of the same days writes about nothing | IN, HS | |
+| I26 | The backfill job (T49): `gcloud run jobs execute <name> --args=--days,N --wait` as the deployer or owner runs it with the overridden days; the `backfill-run` line says `outcome` `synced`; a re-run of the same days writes about nothing | IN, HS | 2026-12-07 prod: ok. CI created the job (plan 1 to add, 0 to change); `gcloud run jobs execute pulsebridge-health-sync-backfill --region us-central1 --wait` with the default `--days 8` succeeded in under a minute: `backfill-run` `outcome` `synced`, 2,257 windows fetched, 2,255 unchanged, 2 written (windows that had become final), `stored_read` ok. A re-run over stored days writes almost nothing, as designed |
 
 ### The front door (steps 11 and 12)
 
