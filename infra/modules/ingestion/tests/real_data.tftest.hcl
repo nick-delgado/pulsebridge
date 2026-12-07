@@ -460,6 +460,14 @@ run "backfill_job_shares_the_service_definition" {
     ])
     error_message = "No environment variable of the backfill job may take its value from a secret."
   }
+  assert {
+    condition = (
+      google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].resources[0].limits ==
+      google_cloud_run_v2_service.health_sync[0].template[0].containers[0].resources[0].limits &&
+      google_cloud_run_v2_service.health_sync[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "1", memory = "512Mi" })
+    )
+    error_message = "The backfill job must have the service's CPU and memory limits (1 CPU, 512Mi)."
+  }
 }
 
 run "backfill_job_runs_the_backfill_once" {

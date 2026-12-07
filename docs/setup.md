@@ -962,7 +962,7 @@ reads the refresh token you just stored. From `infra/envs/dev` (or `prod`), afte
 
 ```bash
 gcloud run jobs execute "$(terraform output -raw health_sync_backfill_job_name)" \
-  --region "$(terraform output -raw region)" --project <project-id> \
+  --region "$(terraform output -raw region)" --project "$(terraform output -raw project_id)" \
   --args=--days,N --wait
 ```
 

@@ -857,7 +857,7 @@ measured rate). Nothing starts it automatically, and it costs nothing until it r
 
 ```bash
 gcloud run jobs execute "$(terraform output -raw health_sync_backfill_job_name)" \
-  --region "$(terraform output -raw region)" --project <project-id> \
+  --region "$(terraform output -raw region)" --project "$(terraform output -raw project_id)" \
   --args=--days,N --wait
 ```
 
@@ -870,15 +870,26 @@ run again, and safe while a scheduled sync is running (every write is keyed).
 `outcome` `synced`:
 
 ```bash
-gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="<job name>" AND jsonPayload.event="backfill-run"' \
-  --project <project-id> --limit 1 --format='value(jsonPayload.outcome,jsonPayload.windows_fetched,jsonPayload.windows_written)'
+gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"$(terraform output -raw health_sync_backfill_job_name)\" AND jsonPayload.event=\"backfill-run\"" \
+  --project "$(terraform output -raw project_id)" --limit 1 --format='value(jsonPayload.outcome,jsonPayload.windows_fetched,jsonPayload.windows_written)'
 ```
 
 `windows_written` is the windows that were new or changed; re-running the same days writes about
-none. Exit code 3 (`reconnect-needed` or `not-configured`): the token is still not usable, so
-reconnect first. Exit code 1: read the line's `ranges_completed`, then re-run. The job's failures
-do not reach the health-sync alerts (those watch the service's logs, not the job's), and a
-person is watching it anyway (`--wait`).
+none. The other exit codes (services/health-sync/README.md, "Backfill"):
+
+- **3**, `outcome` `reconnect-needed` or `not-configured`: the token is still not usable;
+  reconnect first, then run it again.
+- **1**, any other failure: read the line's `ranges_completed`, then run it again (ranges already
+  written are rewritten harmlessly).
+- **2**, bad `--days` (not a whole number from 1 to 366) or a bad configuration: the program stops
+  before it fetches anything and writes **no** `backfill-run` line. Read the execution's own
+  output instead: `gcloud run jobs executions list --job "$(terraform output -raw health_sync_backfill_job_name)" --region "$(terraform output -raw region)"`
+  shows the failed execution, and its stderr is in Cloud Logging under `resource.type="cloud_run_job"` for this
+  job (the usage message or `health-sync-backfill: <reason>`).
+
+**No alert watches the backfill, on purpose.** The health-sync alerts count the service's log
+lines, not the job's. A person starts every execution with `--wait` and sees its exit code
+there, so an email would only repeat what they are already looking at.
 
 7 December 2026, prod, before this job existed: a hand-made one-off job with the service's
 settings ran `--days 8` after a reconnect (2,256 windows fetched, 2,223 written, about 2 minutes)

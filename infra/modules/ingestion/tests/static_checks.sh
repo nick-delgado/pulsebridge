@@ -154,7 +154,8 @@ for spec in "health_sync.tf google_cloud_run_v2_service health_sync" "backfill.t
   for field in 'image[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.image' \
     'service_account[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.service_account' \
     'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.env' \
-    'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.secret_volumes'; do
+    'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.secret_volumes' \
+    'limits[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.limits'; do
     printf '%s\n' "$block" | grep -qE "$field" || missing="$missing $field"
   done
   n_vol="$(printf '%s\n' "$block" | grep -cE 'for_each[[:space:]]*=[[:space:]]*local\.health_sync_runtime\.secret_volumes' || true)"
@@ -162,10 +163,10 @@ for spec in "health_sync.tf google_cloud_run_v2_service health_sync" "backfill.t
     echo "FAIL: $type.$name not found in $file"
     fail=1
   elif [[ -n "$missing" || "$n_vol" -ne 2 ]]; then
-    echo "FAIL: $type.$name must take image, account, env, volumes and mounts from local.health_sync_runtime (missing:$missing; secret_volumes used $n_vol times, need 2)"
+    echo "FAIL: $type.$name must take image, account, env, volumes, mounts and limits from local.health_sync_runtime (missing:$missing; secret_volumes used $n_vol times, need 2)"
     fail=1
   else
-    echo "ok:   $type.$name reads image, account, env, volumes and mounts from local.health_sync_runtime"
+    echo "ok:   $type.$name reads image, account, env, volumes, mounts and limits from local.health_sync_runtime"
   fi
 done
 

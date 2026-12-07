@@ -76,13 +76,10 @@ resource "google_cloud_run_v2_job" "health_sync_backfill" {
         command = ["health-sync-backfill"]
         args    = local.health_sync_backfill_args
 
-        # The service's limits. A job has no request-based CPU (cpu_idle): it holds its CPU for
-        # the whole execution, which is the whole time it is billed.
+        # The service's limits (local.health_sync_runtime). A job has no request-based CPU
+        # (cpu_idle): it holds its CPU for the whole execution, which is the whole time it is billed.
         resources {
-          limits = {
-            cpu    = "1"
-            memory = "512Mi"
-          }
+          limits = local.health_sync_runtime.limits
         }
 
         dynamic "volume_mounts" {

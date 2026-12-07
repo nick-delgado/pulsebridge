@@ -4,8 +4,8 @@
 #
 # The service and the backfill job (backfill.tf, T49) run the same program with the same identity
 # and configuration. Everything they must agree on is defined ONCE, in local.health_sync_runtime,
-# and both resources read it from there; neither names the image, the service account, a secret
-# or an environment variable itself (tests/static_checks.sh refuses that). A copy in each resource
+# and both resources read it from there; neither names the image, the service account, a secret,
+# an environment variable or its CPU and memory limits itself (tests/static_checks.sh refuses that). A copy in each resource
 # could drift: a new environment variable added to the service only, and the backfill would fail
 # at start-up, or a different image, and it would write with other code than the sync.
 
@@ -15,6 +15,13 @@ locals {
   health_sync_runtime = local.deploy_health_sync ? {
     image           = var.health_sync_image
     service_account = var.service_account_emails["health-sync"]
+
+    # The container's CPU and memory limits. The backfill runs the same code over far more
+    # windows than a sync, a 14-day piece at a time; 512Mi holds one piece with room to spare.
+    limits = {
+      cpu    = "1"
+      memory = "512Mi"
+    }
 
     # One secret volume per Google Health secret, keyed by identity's secret key (also the volume
     # name): the secret ID and the directory it is mounted at. Cloud Run refuses two secret
@@ -102,10 +109,7 @@ resource "google_cloud_run_v2_service" "health_sync" {
       }
 
       resources {
-        limits = {
-          cpu    = "1"
-          memory = "512Mi"
-        }
+        limits            = local.health_sync_runtime.limits
         cpu_idle          = true
         startup_cpu_boost = false
       }
