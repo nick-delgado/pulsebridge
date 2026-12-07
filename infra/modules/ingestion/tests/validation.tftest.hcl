@@ -295,3 +295,54 @@ run "rejects_the_channel_switch_without_an_address" {
   }
   expect_failures = [google_monitoring_notification_channel.email]
 }
+
+# ---- T49: the backfill job's defaults ------------------------------------------------------------
+
+run "rejects_backfill_days_out_of_range" {
+  command = plan
+  variables {
+    health_sync_backfill_days = 367
+  }
+  expect_failures = [var.health_sync_backfill_days]
+}
+
+run "rejects_fractional_backfill_days" {
+  command = plan
+  variables {
+    health_sync_backfill_days = 7.5
+  }
+  expect_failures = [var.health_sync_backfill_days]
+}
+
+run "rejects_zero_backfill_days" {
+  command = plan
+  variables {
+    health_sync_backfill_days = 0
+  }
+  expect_failures = [var.health_sync_backfill_days]
+}
+
+run "rejects_short_backfill_timeout" {
+  command = plan
+  variables {
+    health_sync_backfill_task_timeout = "300s"
+  }
+  expect_failures = [var.health_sync_backfill_task_timeout]
+}
+
+run "rejects_backfill_timeout_without_unit" {
+  command = plan
+  variables {
+    health_sync_backfill_task_timeout = "14400"
+  }
+  expect_failures = [var.health_sync_backfill_task_timeout]
+}
+
+run "accepts_backfill_bounds" {
+  command = plan
+  variables {
+    ingest_enabled                    = true
+    health_sync_backfill_days         = 366
+    health_sync_backfill_task_timeout = "86400s"
+  }
+}

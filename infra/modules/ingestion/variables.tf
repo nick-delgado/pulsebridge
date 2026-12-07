@@ -378,8 +378,33 @@ variable "seed_task_timeout" {
   }
 }
 
+variable "health_sync_backfill_days" {
+  description = "Default --days of the health-sync backfill job (T49), used when an execution passes no --args. The env roots pass the demo's history_days + 1, so a plain execution refills everything the page can show; a longer outage passes its own (--args=--days,N). 8 (default: module phr's 7 + 1). From 1 to 366, the backfill's own limit."
+  type        = number
+  default     = 8
+  nullable    = false
+
+  validation {
+    condition     = var.health_sync_backfill_days >= 1 && var.health_sync_backfill_days <= 366 && floor(var.health_sync_backfill_days) == var.health_sync_backfill_days
+    error_message = "health_sync_backfill_days must be a whole number from 1 to 366."
+  }
+}
+
+variable "health_sync_backfill_task_timeout" {
+  description = "Time limit of one backfill job execution (a duration such as \"14400s\"). It must cover the longest backfill, --days 366: on 7 December 2026 prod's --days 8 (2,256 windows) took about 2 minutes, so 366 days is roughly 92 minutes at the same rate, and the default 4 hours leaves more than twice that. Only seconds used are billed; a shorter run stops when it is done."
+  type        = string
+  default     = "14400s"
+  nullable    = false
+
+  validation {
+    # Cloud Run jobs allow up to 24 hours per task (the same bound as seed_task_timeout).
+    condition     = can(regex("^[0-9]+s$", var.health_sync_backfill_task_timeout)) && try(tonumber(trimsuffix(var.health_sync_backfill_task_timeout, "s")) >= 600 && tonumber(trimsuffix(var.health_sync_backfill_task_timeout, "s")) <= 86400, false)
+    error_message = "health_sync_backfill_task_timeout must be whole seconds with an 's' suffix, from \"600s\" to \"86400s\"."
+  }
+}
+
 variable "deletion_protection" {
-  description = "Refuse to destroy the Cloud Run services and the job (the provider's deletion_protection, which defaults to true). false (default) here, because they hold no data and dev is destroyed nightly; the data lives in module healthcare, which has its own deletion_policy."
+  description = "Refuse to destroy the Cloud Run services and the jobs (the provider's deletion_protection, which defaults to true). false (default) here, because they hold no data and dev is destroyed nightly; the data lives in module healthcare, which has its own deletion_policy."
   type        = bool
   default     = false
   nullable    = false
