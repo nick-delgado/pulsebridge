@@ -268,9 +268,7 @@ def check_mode_and_ingest(s: Scan) -> None:
         s.check(job_t["service_account"] == svc_t["service_account"], "backfill account")
         s.check(env_of(job_c) == env_of(svc_c), "backfill environment = health-sync's")
         s.check(job_t["volumes"] == svc_t["volumes"], "backfill secret volumes = health-sync's")
-        s.check(
-            job_c["volume_mounts"] == svc_c["volume_mounts"], "backfill mounts = health-sync's"
-        )
+        s.check(job_c["volume_mounts"] == svc_c["volume_mounts"], "backfill mounts = health-sync's")
     s.check(
         (f"{IDENTITY_PREFIX}-seeder" in accounts) == synthetic,
         "the seeder account exists exactly with synthetic data",
