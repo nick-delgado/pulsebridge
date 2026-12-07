@@ -1248,7 +1248,7 @@ rows. A short break of the live demo during the rollout is acceptable (prod is t
 
 | ID | Task | Depends on | Owns | Status |
 | --- | --- | --- | --- | --- |
-| T49 | health-sync backfill as a Cloud Run job | T20, T25 | `infra/modules/ingestion/`, `infra/envs/` (the stack, both roots, the runbook), `docs/setup.md`, `services/health-sync/README.md`, `tests/tooling/` where they pin ingestion | in-progress |
+| T49 | health-sync backfill as a Cloud Run job | T20, T25 | `infra/modules/ingestion/`, `infra/envs/` (the stack, both roots, the runbook), `docs/setup.md`, `services/health-sync/README.md`, `tests/tooling/` where they pin ingestion | done |
 
 **T49 health-sync backfill as a Cloud Run job.** On 7 December the Google Health refresh token had
 expired (Testing status: 7 days; the scope is restricted, so the app stays in Testing, checklist
@@ -1273,3 +1273,11 @@ made by hand from the service's settings and deleted. The user asked for a stand
   orchestrator plans against prod read-only.
 - AC: the deployer and the read-only planner already have what a job needs (the seeder job uses the
   same roles in dev); confirm from bootstrap's role lists or report what is missing.
+
+T49 outcome (7 December): reviewed (approve with minor fixes; 26 of 26 reviewer break-checks caught)
+and merged. `<name_prefix>-health-sync-backfill` (Cloud Run v2 job) exists with real data and
+`ingest_enabled`, shares the service's image, account, environment, secret mounts and limits
+through one local (`health_sync_runtime`), runs `health-sync-backfill --days <history_days + 1>`
+(8 by default), no retries, 14400 s timeout, no IAM grant, nothing triggers it. A read-only plan
+against prod as the deployer: 1 to add, 0 to change, 0 to destroy (the job only). Run it after a
+late reconnect: runbook "Backfill after a late reconnect"; checklist I26 open until its first run.
