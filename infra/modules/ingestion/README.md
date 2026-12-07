@@ -556,7 +556,7 @@ module "ingestion" {
 | `ingest_enabled` | `module.healthcare.push_enabled` |
 | `health_sync_url` | module phr's fhir-proxy configuration (`<url>/status`, OIDC audience `<url>`); `null` with synthetic data |
 | `seed_job_name`, `region` | the first-seeding command above |
-| `health_sync_backfill_job_name` | the backfill after a late reconnect (env roots' output of the same name; the runbook's command) |
+| `health_sync_backfill_job_name`, `health_sync_backfill_default_days` | the backfill after a late reconnect (the env roots' output of the job name; `next_steps` prints the command with the default days) |
 
 **Set by the stack (T49):** `health_sync_backfill_days = module.phr.demo_settings.history_days + 1`.
 
@@ -723,6 +723,7 @@ No modules.
 | <a name="output_alert_email_channel"></a> [alert\_email\_channel](#output\_alert\_email\_channel) | Name of the email notification channel created from alert\_email, or null. |
 | <a name="output_alert_policy_names"></a> [alert\_policy\_names](#output\_alert\_policy\_names) | Alert policy resource names by alert key; empty when neither alert\_email nor notification\_channels is set (metrics only). |
 | <a name="output_health_sync_backfill_job_name"></a> [health\_sync\_backfill\_job\_name](#output\_health\_sync\_backfill\_job\_name) | Name of the health-sync backfill Cloud Run job (T49), or null with synthetic data or while ingest\_enabled is false. Run it by hand after a late reconnect: gcloud run jobs execute <name> --region <region> --args=--days,N --wait (infra/envs/README.md, "Backfill"). |
+| <a name="output_health_sync_backfill_default_days"></a> [health\_sync\_backfill\_default\_days](#output\_health\_sync\_backfill\_default\_days) | The --days the backfill job runs with when an execution passes no --args (health\_sync\_backfill\_days), or null when the job does not exist. The env roots' next\_steps prints it, so the printed command shows what the job really does. |
 | <a name="output_health_sync_service_name"></a> [health\_sync\_service\_name](#output\_health\_sync\_service\_name) | Name of the health-sync Cloud Run service, or null with synthetic data. |
 | <a name="output_health_sync_url"></a> [health\_sync\_url](#output\_health\_sync\_url) | Base URL of health-sync, or null with synthetic data. fhir-proxy (module phr) calls <url>/status with an OIDC token whose audience is this URL. |
 | <a name="output_ingest_enabled"></a> [ingest\_enabled](#output\_ingest\_enabled) | Echo of ingest\_enabled. Feed it to module healthcare's push\_enabled, so one switch turns on the Scheduler job here and the push subscription there. |

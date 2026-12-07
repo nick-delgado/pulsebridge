@@ -63,8 +63,8 @@ run "default_is_ingest_disabled" {
   assert {
     # T49: the backfill job follows the sync trigger's condition (D11: no sync of any kind before
     # the setup step has written the Patient).
-    condition     = length(google_cloud_run_v2_job.health_sync_backfill) == 0 && output.health_sync_backfill_job_name == null
-    error_message = "With ingest_enabled = false there must be no backfill job (and its output must be null)."
+    condition     = length(google_cloud_run_v2_job.health_sync_backfill) == 0 && output.health_sync_backfill_job_name == null && output.health_sync_backfill_default_days == null
+    error_message = "With ingest_enabled = false there must be no backfill job (and its outputs must be null)."
   }
 }
 
@@ -515,5 +515,9 @@ run "backfill_job_follows_deletion_protection_and_days" {
   assert {
     condition     = google_cloud_run_v2_job.health_sync_backfill[0].template[0].template[0].containers[0].args == tolist(["--days", "31"])
     error_message = "health_sync_backfill_days must become the default --days."
+  }
+  assert {
+    condition     = output.health_sync_backfill_default_days == 31
+    error_message = "The default-days output must report the job's default --days."
   }
 }

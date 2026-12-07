@@ -186,7 +186,7 @@ output "next_steps" {
     ingest_enabled     = var.ingest_enabled
     seed_job_name      = coalesce(module.ingestion.seed_job_name, "-")
     backfill_job_name  = coalesce(module.ingestion.health_sync_backfill_job_name, "-")
-    backfill_days      = local.health_sync_backfill_days
+    backfill_days      = coalesce(module.ingestion.health_sync_backfill_default_days, 0)
     vm_name            = module.edge_vm.instance_name
     vm_zone            = var.zone
     dashboard_url      = module.phr.public_origin
