@@ -477,9 +477,15 @@ across the autumn change would be 337 hours and refused. Example, 30 days from 2
 - **It does not take the `/sync` lock** (it is a separate process) and may run while a
   scheduled sync is writing the same windows. That is safe: every write is keyed, so both land on
   the same resources, and a 409 from two writes to one Observation at once is retried.
-- Where to run it (T20/T25 to decide): as a Cloud Run **job** from the same image with the same
-  environment and secret mounts (`health-sync-backfill --days N` as the command), or locally with
-  the same environment variables pointing at files the deployer creates and deletes themselves.
+- Where to run it (T49): the Cloud Run **job** `<name_prefix>-health-sync-backfill`, which module
+  ingestion creates with real data once `ingest_enabled` is true. It runs this image with the
+  service's account, environment and secret mounts (one definition in the module for both), the
+  command `health-sync-backfill` and default arguments `--days <history_days + 1>`, no retries
+  and a 4-hour task limit. Run it with
+  `gcloud run jobs execute <name> --region <region> --args=--days,N --wait`; it worked when the
+  `backfill-run` line says `outcome` `synced` (infra/envs/README.md, "Backfill after a late
+  reconnect"). Locally it also runs with the same environment variables pointing at files the
+  deployer creates and deletes themselves.
 
 ## Device and data source
 
