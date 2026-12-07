@@ -205,8 +205,10 @@ grants time-based access". So:
   for the other reasons Google lists (more than 100 refresh tokens for this account and client,
   an admin restriction on the scope, a session-length control).
 
-To stop the weekly reconnect, publish the app (Google Auth Platform > Audience > "Publish app").
-Whether Google then asks for verification for these health scopes was not tested.
+Publishing the app (Google Auth Platform > Audience > "Publish app") would stop the weekly
+reconnect, but the health scope is **restricted** (seen in the console's Data Access on 7 December
+2026): Google's verification for it includes a yearly security assessment unless the use qualifies
+for the personal-use exception. Publishing unverified was not tried; the app stays in Testing.
 
 ## Re-running
 
