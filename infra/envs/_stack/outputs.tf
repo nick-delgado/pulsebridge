@@ -12,7 +12,7 @@ output "project_id" {
 }
 
 output "region" {
-  description = "Region of the Cloud Run services, the job, the dataset and the subnets (the --region of every gcloud command in the runbook)."
+  description = "Region of the Cloud Run services, the jobs, the dataset and the subnets (the --region of every gcloud command in the runbook)."
   value       = var.region
 }
 
@@ -109,6 +109,11 @@ output "health_sync_service_name" {
   value       = module.ingestion.health_sync_service_name
 }
 
+output "health_sync_backfill_job_name" {
+  description = "The health-sync backfill Cloud Run job (T49; real data with ingest_enabled, else null). After a late Google Health reconnect: `gcloud run jobs execute <name> --region <region> --args=--days,N --wait` (infra/envs/README.md, \"Backfill after a late reconnect\")."
+  value       = module.ingestion.health_sync_backfill_job_name
+}
+
 output "v2_to_fhir_service_name" {
   description = "The v2-to-fhir Cloud Run service."
   value       = module.ingestion.v2_to_fhir_service_name
@@ -180,6 +185,8 @@ output "next_steps" {
     use_synthetic_data = var.use_synthetic_data
     ingest_enabled     = var.ingest_enabled
     seed_job_name      = coalesce(module.ingestion.seed_job_name, "-")
+    backfill_job_name  = coalesce(module.ingestion.health_sync_backfill_job_name, "-")
+    backfill_days      = local.health_sync_backfill_days
     vm_name            = module.edge_vm.instance_name
     vm_zone            = var.zone
     dashboard_url      = module.phr.public_origin

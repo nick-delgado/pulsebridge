@@ -33,6 +33,11 @@ locals {
     assigning_authority = var.patient_assigning_authority
   }
 
+  # T49: the backfill job's default --days, the days the page shows plus one, so a plain
+  # execution refills everything a visitor can see (a window that started just before the
+  # page's cut-off included). module phr's demo_settings gives history_days with its default
+  # (7) applied, so the default is not repeated here.
+  health_sync_backfill_days = module.phr.demo_settings.history_days + 1
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -184,6 +189,10 @@ module "ingestion" {
 
   v2_to_fhir_ingress  = var.v2_to_fhir_ingress
   health_sync_ingress = var.health_sync_ingress
+
+  # T49: the backfill job (real data, ingest_enabled). Its image, account, environment and
+  # secret mounts are health-sync's own, inside the module; only the default --days is set here.
+  health_sync_backfill_days = local.health_sync_backfill_days
 
   deletion_protection = var.protect_from_destroy
 
