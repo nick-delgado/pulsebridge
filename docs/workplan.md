@@ -1243,3 +1243,41 @@ Build and push new images; re-apply bootstrap by hand for the new deployer and p
 permissions; apply the new secret and bucket to prod (targeted), add the key's version with the
 script, then let CI apply the rest and deploy the page; run `make smoke`; check the checklist
 rows. A short break of the live demo during the rollout is acceptable (prod is the only stack).
+
+## Follow-ups after the public demo
+
+| ID | Task | Depends on | Owns | Status |
+| --- | --- | --- | --- | --- |
+| T49 | health-sync backfill as a Cloud Run job | T20, T25 | `infra/modules/ingestion/`, `infra/envs/` (the stack, both roots, the runbook), `docs/setup.md`, `services/health-sync/README.md`, `tests/tooling/` where they pin ingestion | done |
+
+**T49 health-sync backfill as a Cloud Run job.** On 7 December the Google Health refresh token had
+expired (Testing status: 7 days; the scope is restricted, so the app stays in Testing, checklist
+I20), and the missed days needed a backfill, which had no standing place to run: a one-off job was
+made by hand from the service's settings and deleted. The user asked for a standing job (7 December).
+- AC: module ingestion defines a Cloud Run v2 job (for example `<name_prefix>-health-sync-backfill`)
+  wherever the health-sync service exists (real data, `ingest_enabled`), running the same image,
+  service account, environment and secret mounts as the service, from one definition in the code
+  (a shared local, not a copy that can drift), with the command `health-sync-backfill` and default
+  arguments `--days <history_days + 1>` or another justified default; `maxRetries` 0; a task
+  timeout that covers 366 days; `deletion_protection` as the other ingestion resources.
+- AC: it costs nothing until it runs, creates no new identity and adds no IAM grant unless one is
+  needed (say why); nothing triggers it automatically.
+- AC: an output names it (stack and both roots), and the runbook and setup guide say how to run it
+  (`gcloud run jobs execute <name> --region <region> --args=--days,N --wait`), when (after a
+  reconnect that came late), and how to tell it worked (the `backfill-run` line, `outcome`
+  `synced`). The setup guide's "Reconnecting Google Health" section points to it instead of a
+  hand-made job.
+- AC: mocked tests prove the job exists only where health-sync does, shares the service's image,
+  account, environment and mounts, and runs the backfill command; each break-checked. State what
+  a plan against prod would add (one job, nothing else changed) with the reasoning; the
+  orchestrator plans against prod read-only.
+- AC: the deployer and the read-only planner already have what a job needs (the seeder job uses the
+  same roles in dev); confirm from bootstrap's role lists or report what is missing.
+
+T49 outcome (7 December): reviewed (approve with minor fixes; 26 of 26 reviewer break-checks caught)
+and merged. `<name_prefix>-health-sync-backfill` (Cloud Run v2 job) exists with real data and
+`ingest_enabled`, shares the service's image, account, environment, secret mounts and limits
+through one local (`health_sync_runtime`), runs `health-sync-backfill --days <history_days + 1>`
+(8 by default), no retries, 14400 s timeout, no IAM grant, nothing triggers it. A read-only plan
+against prod as the deployer: 1 to add, 0 to change, 0 to destroy (the job only). Run it after a
+late reconnect: runbook "Backfill after a late reconnect"; checklist I26 open until its first run.

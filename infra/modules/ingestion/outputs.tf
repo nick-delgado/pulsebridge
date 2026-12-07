@@ -36,8 +36,18 @@ output "seed_job_name" {
   value       = one(google_cloud_run_v2_job.seed[*].name)
 }
 
+output "health_sync_backfill_job_name" {
+  description = "Name of the health-sync backfill Cloud Run job (T49), or null with synthetic data or while ingest_enabled is false. Run it by hand after a late reconnect: gcloud run jobs execute <name> --region <region> --args=--days,N --wait (infra/envs/README.md, \"Backfill\")."
+  value       = one(google_cloud_run_v2_job.health_sync_backfill[*].name)
+}
+
+output "health_sync_backfill_default_days" {
+  description = "The --days the backfill job runs with when an execution passes no --args (health_sync_backfill_days), or null when the job does not exist. The env roots' next_steps prints it, so the printed command shows what the job really does."
+  value       = length(google_cloud_run_v2_job.health_sync_backfill) > 0 ? var.health_sync_backfill_days : null
+}
+
 output "region" {
-  description = "Region of the services, the job and the Scheduler jobs (for the gcloud commands in the README)."
+  description = "Region of the services, the jobs and the Scheduler jobs (for the gcloud commands in the README)."
   value       = var.region
 }
 

@@ -32,6 +32,13 @@ Then:
     It creates the Scheduler job and switches the HL7v2 subscription to push.
 %{ else ~}
 ingest_enabled = true: the Scheduler job and the push subscription are on.
+%{ if !use_synthetic_data ~}
+After a late Google Health reconnect (README, "Backfill after a late reconnect"; deployer):
+      gcloud run jobs execute ${backfill_job_name} --region ${region} --project ${project_id} \
+        --args=--days,${backfill_days} --wait
+    ${backfill_days} = the days the page shows + 1; use more days for a longer gap (1 to 366).
+    It worked when its log has event "backfill-run" with outcome "synced".
+%{ endif ~}
 %{ endif ~}
 11. Deploy the page (deployer, after every apply):
       terraform output -raw firebase_json > ../../../web/firebase.json

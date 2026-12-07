@@ -1,6 +1,54 @@
 # health-sync (T10): pulls five-minute heart-rate roll-ups from the Google Health API and writes
 # them to the FHIR store. Created only for a real-data deployment (use_synthetic_data = false).
 # Its settings follow services/health-sync/README.md, "For T20".
+#
+# The service and the backfill job (backfill.tf, T49) run the same program with the same identity
+# and configuration. Everything they must agree on is defined ONCE, in local.health_sync_runtime,
+# and both resources read it from there; neither names the image, the service account, a secret,
+# an environment variable or its CPU and memory limits itself (tests/static_checks.sh refuses that). A copy in each resource
+# could drift: a new environment variable added to the service only, and the backfill would fail
+# at start-up, or a different image, and it would write with other code than the sync.
+
+locals {
+  # null with synthetic data: the map lookups below would fail without the keys health-sync
+  # needs, and nothing reads this local then (both resources have count 0).
+  health_sync_runtime = local.deploy_health_sync ? {
+    image           = var.health_sync_image
+    service_account = var.service_account_emails["health-sync"]
+
+    # The container's CPU and memory limits. The backfill runs the same code over far more
+    # windows than a sync, a 14-day piece at a time; 512Mi holds one piece with room to spare.
+    limits = {
+      cpu    = "1"
+      memory = "512Mi"
+    }
+
+    # One secret volume per Google Health secret, keyed by identity's secret key (also the volume
+    # name): the secret ID and the directory it is mounted at. Cloud Run refuses two secret
+    # volumes in one directory, hence one each; the file inside is always "value".
+    secret_volumes = {
+      for key in keys(local.google_health_secrets) : key => {
+        secret     = var.secret_ids[key]
+        mount_path = "/secrets/${key}"
+      }
+    }
+
+    # services/health-sync/README.md, "Configuration". Only file PATHS are in the environment;
+    # no secret value is ever an environment variable (tests/static_checks.sh refuses
+    # value_source / secret_key_ref anywhere in this module). The backfill reads the same
+    # configuration (README, "Backfill"); it ignores RUN_DEADLINE_SECONDS (no overall deadline)
+    # but still checks SYNC_INTERVAL_MINUTES against the lookback, so both get the same map.
+    env = merge(
+      local.healthcare_env,
+      {
+        TIME_ZONE             = var.time_zone
+        SYNC_INTERVAL_MINUTES = tostring(local.sync_interval_minutes)
+        RUN_DEADLINE_SECONDS  = tostring(local.sync_run_deadline_seconds)
+      },
+      { for key, env_name in local.google_health_secrets : env_name => "/secrets/${key}/value" },
+    )
+  } : null
+}
 
 resource "google_cloud_run_v2_service" "health_sync" {
   count = local.deploy_health_sync ? 1 : 0
@@ -18,7 +66,7 @@ resource "google_cloud_run_v2_service" "health_sync" {
   deletion_protection  = var.deletion_protection
 
   template {
-    service_account = var.service_account_emails["health-sync"]
+    service_account = local.health_sync_runtime.service_account
 
     # min 0: scale to zero between runs. max 1: the in-process "one run at a time" lock then
     # covers the whole service, so a second POST /sync can never start a parallel run on
@@ -40,11 +88,11 @@ resource "google_cloud_run_v2_service" "health_sync" {
     # reconnect (a new refresh token version) without a redeploy, and keep the values out of
     # the service's environment and configuration.
     dynamic "volumes" {
-      for_each = local.google_health_secrets
+      for_each = local.health_sync_runtime.secret_volumes
       content {
         name = volumes.key
         secret {
-          secret = var.secret_ids[volumes.key]
+          secret = volumes.value.secret
           items {
             version = "latest"
             path    = "value"
@@ -54,17 +102,14 @@ resource "google_cloud_run_v2_service" "health_sync" {
     }
 
     containers {
-      image = var.health_sync_image
+      image = local.health_sync_runtime.image
 
       ports {
         container_port = 8080
       }
 
       resources {
-        limits = {
-          cpu    = "1"
-          memory = "512Mi"
-        }
+        limits            = local.health_sync_runtime.limits
         cpu_idle          = true
         startup_cpu_boost = false
       }
@@ -93,26 +138,17 @@ resource "google_cloud_run_v2_service" "health_sync" {
 
       # /secrets/<secret key>/value, one directory per secret.
       dynamic "volume_mounts" {
-        for_each = local.google_health_secrets
+        for_each = local.health_sync_runtime.secret_volumes
         content {
           name       = volume_mounts.key
-          mount_path = "/secrets/${volume_mounts.key}"
+          mount_path = volume_mounts.value.mount_path
         }
       }
 
-      # services/health-sync/README.md, "Configuration". Only file PATHS are in the environment;
-      # no secret value is ever an environment variable (tests/static_checks.sh refuses
-      # value_source / secret_key_ref anywhere in this module).
+      # The environment (local.health_sync_runtime.env): healthcare coordinates, the time zone,
+      # the run budget and the three secret file paths.
       dynamic "env" {
-        for_each = merge(
-          local.healthcare_env,
-          {
-            TIME_ZONE             = var.time_zone
-            SYNC_INTERVAL_MINUTES = tostring(local.sync_interval_minutes)
-            RUN_DEADLINE_SECONDS  = tostring(local.sync_run_deadline_seconds)
-          },
-          { for key, env_name in local.google_health_secrets : env_name => "/secrets/${key}/value" },
-        )
+        for_each = local.health_sync_runtime.env
         content {
           name  = env.key
           value = env.value

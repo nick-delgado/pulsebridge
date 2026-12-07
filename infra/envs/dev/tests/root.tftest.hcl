@@ -115,6 +115,28 @@ run "real_data_plans_with_names_and_a_real_patient" {
     condition     = output.health_sync_service_name == "pulsebridge-health-sync" && output.seed_job_name == null
     error_message = "use_synthetic_data = false: health-sync and no seeder."
   }
+  assert {
+    condition     = output.health_sync_backfill_job_name == null
+    error_message = "T49: no backfill job while ingest_enabled is false (the default)."
+  }
+}
+
+run "real_data_with_ingest_on_names_the_backfill_job" {
+  command = plan
+
+  variables {
+    use_synthetic_data  = false
+    ingest_enabled      = true
+    patient_id          = "PAT-0001"
+    patient_family_name = "Example"
+    patient_given_name  = "Pat"
+    health_sync_image   = "us-central1-docker.pkg.dev/example-project/pulsebridge-services/health-sync@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  }
+
+  assert {
+    condition     = output.health_sync_backfill_job_name == "pulsebridge-health-sync-backfill"
+    error_message = "T49: real data with ingest_enabled must output the backfill job's name."
+  }
 }
 
 # ---- other rules a stranger meets first ---------------------------------------------------

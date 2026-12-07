@@ -128,6 +128,11 @@ run "hourly_trigger_when_ingest_enabled" {
     error_message = "ingest_enabled with synthetic data must create the seeder trigger only."
   }
   assert {
+    # T49: the backfill job exists only where health-sync does.
+    condition     = length(google_cloud_run_v2_job.health_sync_backfill) == 0 && output.health_sync_backfill_job_name == null
+    error_message = "With synthetic data there must be no health-sync backfill job, even with ingest_enabled."
+  }
+  assert {
     condition     = google_cloud_scheduler_job.seed[0].schedule == "7 * * * *"
     error_message = "The seeder must be triggered hourly."
   }

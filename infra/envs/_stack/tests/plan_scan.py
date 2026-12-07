@@ -247,6 +247,28 @@ def check_mode_and_ingest(s: Scan) -> None:
     s.check(
         (f"{PREFIX}-seed" in jobs) == synthetic, "the seeder job exists exactly with synthetic data"
     )
+    # T49: the backfill job exists exactly where the sync trigger does (real data, ingest on),
+    # runs the backfill (not the image's gunicorn CMD) with the default --days (history_days 7
+    # + 1), and is the service's twin: same image, account, environment and secret mounts.
+    backfill_name = f"{PREFIX}-health-sync-backfill"
+    s.check(
+        (backfill_name in jobs) == (ingest and not synthetic),
+        "the backfill job exists exactly with real data and ingest_enabled",
+    )
+    if backfill_name in jobs:
+        backfill = s.get("module.ingestion.google_cloud_run_v2_job.health_sync_backfill[0]") or {}
+        service = s.get("module.ingestion.google_cloud_run_v2_service.health_sync[0]") or {}
+        job_t = backfill["template"][0]["template"][0]
+        svc_t = service["template"][0]
+        job_c, svc_c = job_t["containers"][0], svc_t["containers"][0]
+        s.check(job_c.get("command") == ["health-sync-backfill"], "backfill command")
+        s.check(job_c.get("args") == ["--days", "8"], f"backfill default args {job_c.get('args')}")
+        s.check(job_t.get("max_retries") == 0, "the backfill must not retry")
+        s.check(job_c["image"] == svc_c["image"], "backfill image = health-sync's")
+        s.check(job_t["service_account"] == svc_t["service_account"], "backfill account")
+        s.check(env_of(job_c) == env_of(svc_c), "backfill environment = health-sync's")
+        s.check(job_t["volumes"] == svc_t["volumes"], "backfill secret volumes = health-sync's")
+        s.check(job_c["volume_mounts"] == svc_c["volume_mounts"], "backfill mounts = health-sync's")
     s.check(
         (f"{IDENTITY_PREFIX}-seeder" in accounts) == synthetic,
         "the seeder account exists exactly with synthetic data",
@@ -620,6 +642,7 @@ WORKLOADS = {
     ),
     f"{PREFIX}-cuff-sim": ("cuff-sim", {"AUDIT_FHIR_STORE_ID", "HL7V2_STORE_ID"}),
     f"{PREFIX}-seed": ("seeder", {"FHIR_STORE_ID"}),
+    f"{PREFIX}-health-sync-backfill": ("health-sync", {"FHIR_STORE_ID"}),  # T49
 }
 COMMON = {"GCP_PROJECT_ID", "HEALTHCARE_LOCATION", "HEALTHCARE_DATASET_ID"}
 

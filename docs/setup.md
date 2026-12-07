@@ -428,8 +428,13 @@ run the connect script again ([Reconnecting Google Health](#reconnecting-google-
 **Moving to "In production"** stops the weekly reconnect: Google Cloud console > Google Auth
 Platform > Audience > **Publish app**. A production app's refresh token has no fixed expiry; it
 stops working if you revoke access, if it is unused for six months, or for Google's other listed
-reasons. **Not tested:** whether Google then requires app verification for the health scope
-(checklist I20). If it does, staying in Testing and reconnecting weekly is the fallback.
+reasons. **But the health scope is restricted** (seen on 7 December 2026 in the console's Google
+Auth Platform > Data Access; checklist I20). For a restricted scope Google's verification of an
+app that sends the data through a server includes a yearly security assessment, which a portfolio
+demo does not justify, unless the use qualifies for Google's personal-use exception (you are the
+only user, or a few people you know). Publishing unverified under that exception was not tried,
+so PulseBridge stays in Testing and you reconnect every 7 days (about two minutes; then
+[backfill](#reconnecting-google-health-real-data) any days missed).
 
 The connect script's README has the full detail
 ([Expiry, honestly](../scripts/connect-google-health/README.md#expiry-honestly)).
@@ -942,8 +947,36 @@ While the OAuth app is in Testing status the refresh token expires every 7 days;
 then shows "reconnect needed" and the `health-sync-not-connected` alert fires. Run the connect
 script again exactly as in [3.8](#38-the-setup-step-write-the-patient-exactly-one-of-the-two): it
 reuses the stored client (no prompts), stores a new token version that `health-sync` picks up on
-its next run with no redeploy, and rewrites the same Patient. To stop doing this weekly, publish
-the app ([Testing status](#testing-status-the-7-day-refresh-token)).
+its next run with no redeploy, and rewrites the same Patient. The health scope is restricted, so
+publishing the app to stop the weekly reconnect is not an easy option
+([Testing status](#testing-status-the-7-day-refresh-token)).
+
+**Days missed while the token was expired** are not fetched by the regular runs, which look back
+three hours. Backfill them with the standing Cloud Run job Terraform creates for this
+(`<name_prefix>-health-sync-backfill`, real data with `ingest_enabled = true`). A Cloud Run
+**job**, unlike a service, has no URL and does not wait for requests: you execute it, its
+container runs `health-sync-backfill` to the end, and it stops. It costs nothing between
+executions and nothing starts it but you. It runs health-sync's own image, service account,
+settings and secrets (Terraform defines them once for both, so they cannot drift apart), and it
+reads the refresh token you just stored. From `infra/envs/dev` (or `prod`), after the reconnect:
+
+```bash
+gcloud run jobs execute "$(terraform output -raw health_sync_backfill_job_name)" \
+  --region "$(terraform output -raw region)" --project "$(terraform output -raw project_id)" \
+  --args=--days,N --wait
+```
+
+Pick N to reach back a day past the start of the gap (N from 1 to 366; only the last
+`history_days` are shown on the page, so more is only for the record). Without `--args` it
+backfills the days the page shows plus one. It worked when the execution succeeds and its
+`backfill-run` log line says `outcome` `synced`; re-running is safe. The runbook's
+[Backfill after a late reconnect](../infra/envs/README.md#backfill-after-a-late-reconnect) has
+the log query and what the other outcomes mean.
+
+Seen on prod on 7 December 2026, after a token expired on about 25 November, before this job
+existed: the reconnect, the next scheduled run (`synced`), and a hand-made one-off job with the
+service's settings running `--days 8` (2,256 windows fetched, 2,223 written, about 2 minutes),
+deleted afterwards. That one-off is what the standing job replaces.
 
 ### Patching the VM
 
